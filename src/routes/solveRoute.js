@@ -22,7 +22,7 @@ router.post("/", async (req, res) => {
     res.json({
       success: true,
       response:solution,
-      message: "Solution generated and pushed to GitHub",
+      message: "Solution generated",
     });
 
   } catch (error) {
