@@ -8,7 +8,7 @@ import solveRoute from "./src/routes/solveRoute.js";
 const app = express();
 app.use(express.json());
 
-app.use("/solve", solveRoute);
+app.use("api/v1/solve", solveRoute);
 
 app.listen(process.env.PORT, () => {
   console.log(`Server running on port ${process.env.PORT}`);

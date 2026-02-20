@@ -1,4 +1,4 @@
-import express from "express";
+import express, { response } from "express";
 import { generateSolution } from "../services/aiService.js";
 import { commitFile } from "../services/githubService.js";
 
@@ -21,6 +21,7 @@ router.post("/", async (req, res) => {
 
     res.json({
       success: true,
+      response:solution,
       message: "Solution generated and pushed to GitHub",
     });
 

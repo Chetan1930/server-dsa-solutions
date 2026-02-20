@@ -45,9 +45,5 @@ ${problem}
       },
     ],
   });
-  console.log("bs response aane hi wala h ")
-  console.log(response.choices[0].message.content)
   return response.choices[0].message.content;
 }
-
-console.log("Function execution complete successfully !!")
