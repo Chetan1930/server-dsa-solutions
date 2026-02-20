@@ -1,87 +1,53 @@
 import OpenAI from "openai";
 
 const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
+  apiKey: process.env.GROQ_API_KEY,
+  baseURL: "https://api.groq.com/openai/v1",
 });
-
 export async function generateSolution(problem, language) {
   const response = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
+    model: "llama-3.1-8b-instant", 
     messages: [
       {
         role: "system",
-        content: "You are a DSA expert. Provide optimal solution with explanation and complexity."
+        content:
+          "You are a strict DSA expert. Always follow the exact markdown format provided. Do not change headings. Do not assume a different problem. Answer only what is asked."
       },
       {
         role: "user",
         content: `
 Solve this problem in ${language}.
 
-Return output in this format:
+IMPORTANT:
+- Do not rename the problem.
+- Do not assume a different problem.
+- Follow the exact markdown format below.
+
+Format:
 
 ## Approach
-...
+<clear explanation>
 
 ## Code
-...
+\`\`\`${language.toLowerCase()}
+<complete code>
+\`\`\`
 
 ## Time Complexity
-...
+<big O>
 
 ## Space Complexity
-...
+<big O>
 
 Problem:
 ${problem}
-`
-      }
+`,
+      },
     ],
   });
-
+  console.log("bs response aane hi wala h ")
+  console.log(response.choices[0].message.content)
   return response.choices[0].message.content;
 }
 
-
-// import { GoogleGenerativeAI } from "@google/generative-ai";
-
-// const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-
-// export async function generateSolution(problem, language) {
-//   const model = genAI.getGenerativeModel({
-//     model: "gemini-2.0-flash",
-//   });
-
-//   const prompt = `
-// You are a DSA expert. Provide optimal solution.
-
-// Return in this format:
-
-// ## Approach
-// ...
-
-// ## Code
-// ...
-
-// ## Time Complexity
-// ...
-
-// ## Space Complexity
-// ...
-
-// Problem:
-// ${problem}
-
-// Language:
-// ${language}
-// `;
-
-//   const result = await model.generateContent({
-//     contents: [
-//       {
-//         parts: [{ text: prompt }],
-//       },
-//     ],
-//   });
-
-//   return result.response.text();
-// }
+console.log("Function execution complete successfully !!")
