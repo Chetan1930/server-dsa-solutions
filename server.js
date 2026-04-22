@@ -7,7 +7,7 @@ import solveRoute from "./src/routes/solveRoute.js";
 const app = express();
 const allowedOrigins = (
   process.env.CORS_ORIGINS ||
-  "http://localhost:5173,http://localhost:8080,http://localhost:8081"
+  "http://localhost:5173,http://localhost:8080,http://localhost:8081,https://solve.chetanchauhan.fun"
 )
   .split(",")
   .map((origin) => origin.trim())
@@ -29,9 +29,7 @@ app.use(cors({
 
 app.use(express.json());
 
-app.get("/", (req, res) => {
-  res.send("Hello World!");
-});
+app.get("/", (req, res) => { res.send("Chetan's DSA Server is running 🚀"); });
 
 app.use("/api/v1/solve", solveRoute);
 
