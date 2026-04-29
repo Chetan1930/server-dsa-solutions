@@ -31,8 +31,17 @@ function normalizeLanguage(language) {
 router.post("/", async (req, res) => {
   try {
     const { title, difficulty, problem, language } = req.body;
+    const normalizedLanguage = normalizeLanguage(language);
 
-    const solution = await generateSolution(problem, language);
+    if (!title || !difficulty || !problem || !normalizedLanguage) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "title, difficulty, problem, and a supported language are required.",
+      });
+    }
+
+    const solution = await generateSolution(problem, normalizedLanguage);
 
     const folder = difficulty.toLowerCase();
     const filePath = `${folder}/${title.replace(/\s+/g, "-").toLowerCase()}.md`;
