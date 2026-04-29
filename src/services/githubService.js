@@ -1,54 +1,100 @@
 import axios from "axios";
 
+const GITHUB_API_TIMEOUT_MS = 15000;
+const GITHUB_RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+
+function requireEnv(name) {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+  return value;
+}
+
+function formatGitHubError(prefix, error) {
+  const status = error?.response?.status;
+  const githubMessage = error?.response?.data?.message || error.message || "Unknown GitHub error";
+  return new Error(`${prefix}${status ? ` (${status})` : ""}: ${githubMessage}`);
+}
+
+async function requestWithRetry(requestFn, retries = 2) {
+  let lastError;
+
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await requestFn();
+    } catch (error) {
+      lastError = error;
+      const status = error?.response?.status;
+      const shouldRetry = GITHUB_RETRYABLE_STATUS.has(status);
+
+      if (!shouldRetry || attempt === retries) {
+        throw error;
+      }
+
+      const delayMs = 300 * (attempt + 1);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+
+  throw lastError;
+}
+
 export async function commitFile(path, content, message) {
-  const url = `https://api.github.com/repos/${process.env.GITHUB_USERNAME}/${process.env.REPO_NAME}/contents/${path}`;
+  const githubToken = requireEnv("GITHUB_TOKEN");
+  const githubUsername = requireEnv("GITHUB_USERNAME");
+  const repoName = requireEnv("REPO_NAME");
+  const url = `https://api.github.com/repos/${githubUsername}/${repoName}/contents/${path}`;
   const headers = {
-    Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+    Authorization: `Bearer ${githubToken}`,
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const payload = {
+    message,
+    content: Buffer.from(content).toString("base64"),
   };
 
   try {
     // Check if file exists
-    const existing = await axios.get(url, {
-      headers,
-    });
+    const existing = await requestWithRetry(() =>
+      axios.get(url, {
+        headers,
+        timeout: GITHUB_API_TIMEOUT_MS,
+      })
+    );
 
     // If exists → update
     const sha = existing.data.sha;
 
-    await axios.put(
-      url,
-      {
-        message,
-        content: Buffer.from(content).toString("base64"),
-        sha,
-      },
-      { headers }
+    await requestWithRetry(() =>
+      axios.put(
+        url,
+        {
+          ...payload,
+          sha,
+        },
+        {
+          headers,
+          timeout: GITHUB_API_TIMEOUT_MS,
+        }
+      )
     );
   } catch (error) {
     // Create only when the file truly does not exist.
     if (error?.response?.status !== 404) {
-      const githubMessage =
-        error?.response?.data?.message || error.message || "Unknown GitHub error";
-      throw new Error(`GitHub pre-check failed: ${githubMessage}`);
+      throw formatGitHubError("GitHub pre-check failed", error);
     }
 
     try {
-      await axios.put(
-        url,
-        {
-          message,
-          content: Buffer.from(content).toString("base64"),
-        },
-        { headers }
+      await requestWithRetry(() =>
+        axios.put(url, payload, {
+          headers,
+          timeout: GITHUB_API_TIMEOUT_MS,
+        })
       );
     } catch (createError) {
-      const githubMessage =
-        createError?.response?.data?.message ||
-        createError.message ||
-        "Unknown GitHub error";
-      throw new Error(`GitHub create failed: ${githubMessage}`);
+      throw formatGitHubError("GitHub create failed", createError);
     }
   }
 }
