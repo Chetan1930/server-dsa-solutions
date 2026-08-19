@@ -7,7 +7,7 @@ import solveRoute from "./src/routes/solveRoute.js";
 const app = express();
 const allowedOrigins = (
   process.env.CORS_ORIGINS ||
-  "http://localhost:5173,http://localhost:8080,http://localhost:8081,https://solve.chetanchauhan.fun"
+  "http://localhost:5173,http://localhost:8083,http://localhost:8081,https://solve.chetanchauhan.fun"
 )
   .split(",")
   .map((origin) => origin.trim())
@@ -15,7 +15,6 @@ const allowedOrigins = (
 
 app.use(cors({
   origin(origin, callback) {
-    // Allow non-browser requests and approved frontend origins.
     if (!origin || allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
@@ -45,6 +44,8 @@ app.use((error, req, res, next) => {
   next(error);
 });
 
-app.listen(process.env.PORT, () => {
-  console.log(`Server running on port ${process.env.PORT}`);
+const port = process.env.PORT || 8083;
+
+app.listen(port, () => {
+  console.log(`Server running on port ${port}`);
 });

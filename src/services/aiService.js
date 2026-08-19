@@ -1,9 +1,23 @@
 import OpenAI from "openai";
 
-const openai = new OpenAI({
-  apiKey: process.env.GROQ_API_KEY,
-  baseURL: "https://api.groq.com/openai/v1",
-});
+function getOpenAIClient() {
+  const apiKey = process.env.OPENAI_API_KEY;
+
+  if (!apiKey) {
+    throw new Error("Missing OPENAI_API_KEY (OpenRouter key)");
+  }
+
+  return new OpenAI({
+    apiKey,
+    baseURL: "https://openrouter.ai/api/v1",
+    defaultHeaders: {
+      "HTTP-Referer": "https://solve.chetanchauhan.fun",
+      "X-Title": "DSA Server",
+    },
+  });
+}
+
+const openai = getOpenAIClient();
 
 const COMPLEXITY_CHECK_ATTEMPTS = 5;
 
@@ -29,7 +43,7 @@ function buildConsensusKey(result) {
 
 async function runComplexityAnalysisOnce(code, language) {
   const response = await openai.chat.completions.create({
-    model: "llama-3.1-8b-instant",
+    model: "openai/gpt-4o",
     temperature: 0,
     messages: [
       {
@@ -70,7 +84,7 @@ ${code}
 
 export async function generateSolution(problem, language) {
   const response = await openai.chat.completions.create({
-    model: "llama-3.1-8b-instant",
+    model: "meta-llama/llama-3.1-8b-instruct",
     temperature: 0,
     messages: [
       {
