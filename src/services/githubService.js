@@ -1,10 +1,8 @@
-import axios from "axios";
-
 const GITHUB_API_TIMEOUT_MS = 15000;
 const GITHUB_RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 
-function requireEnv(name) {
-  const value = process.env[name];
+function requireEnv(env, name) {
+  const value = env[name];
   if (!value) {
     throw new Error(`Missing required environment variable: ${name}`);
   }
@@ -12,9 +10,47 @@ function requireEnv(name) {
 }
 
 function formatGitHubError(prefix, error) {
-  const status = error?.response?.status;
-  const githubMessage = error?.response?.data?.message || error.message || "Unknown GitHub error";
+  const status = error?.status;
+  const githubMessage = error?.message || "Unknown GitHub error";
   return new Error(`${prefix}${status ? ` (${status})` : ""}: ${githubMessage}`);
+}
+
+function toBase64(content) {
+  const bytes = new TextEncoder().encode(content);
+  let binary = "";
+
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+
+  return btoa(binary);
+}
+
+class GitHubRequestError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function githubRequest(url, { method = "GET", headers, body } = {}) {
+  const response = await fetch(url, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(GITHUB_API_TIMEOUT_MS),
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new GitHubRequestError(
+      response.status,
+      data.message || `GitHub request failed with ${response.status}`
+    );
+  }
+
+  return data;
 }
 
 async function requestWithRetry(requestFn, retries = 2) {
@@ -25,72 +61,62 @@ async function requestWithRetry(requestFn, retries = 2) {
       return await requestFn();
     } catch (error) {
       lastError = error;
-      const status = error?.response?.status;
-      const shouldRetry = GITHUB_RETRYABLE_STATUS.has(status);
+      const shouldRetry = GITHUB_RETRYABLE_STATUS.has(error?.status);
 
       if (!shouldRetry || attempt === retries) {
         throw error;
       }
 
-      const delayMs = 300 * (attempt + 1);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
     }
   }
 
   throw lastError;
 }
 
-export async function commitFile(path, content, message) {
-  const githubToken = requireEnv("GITHUB_TOKEN");
-  const githubUsername = requireEnv("GITHUB_USERNAME");
-  const repoName = requireEnv("REPO_NAME");
+export async function commitFile(env, path, content, message) {
+  const githubToken = requireEnv(env, "GITHUB_TOKEN");
+  const githubUsername = requireEnv(env, "GITHUB_USERNAME");
+  const repoName = requireEnv(env, "REPO_NAME");
   const url = `https://api.github.com/repos/${githubUsername}/${repoName}/contents/${path}`;
   const headers = {
     Authorization: `Bearer ${githubToken}`,
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
+    "Content-Type": "application/json",
+    "User-Agent": "dsa-solutions-server",
   };
   const payload = {
     message,
-    content: Buffer.from(content).toString("base64"),
+    content: toBase64(content),
   };
 
   try {
-    // Check if file exists
     const existing = await requestWithRetry(() =>
-      axios.get(url, {
-        headers,
-        timeout: GITHUB_API_TIMEOUT_MS,
-      })
+      githubRequest(url, { headers })
     );
-
-    // If exists → update
-    const sha = existing.data.sha;
 
     await requestWithRetry(() =>
-      axios.put(
-        url,
-        {
+      githubRequest(url, {
+        method: "PUT",
+        headers,
+        body: {
           ...payload,
-          sha,
+          sha: existing.sha,
         },
-        {
-          headers,
-          timeout: GITHUB_API_TIMEOUT_MS,
-        }
-      )
+      })
     );
   } catch (error) {
-    // Create only when the file truly does not exist.
-    if (error?.response?.status !== 404) {
+    if (error?.status !== 404) {
       throw formatGitHubError("GitHub pre-check failed", error);
     }
 
     try {
       await requestWithRetry(() =>
-        axios.put(url, payload, {
+        githubRequest(url, {
+          method: "PUT",
           headers,
-          timeout: GITHUB_API_TIMEOUT_MS,
+          body: payload,
         })
       );
     } catch (createError) {

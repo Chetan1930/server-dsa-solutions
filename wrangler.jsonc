@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "dsa-solutions-server",
+  "main": "src/index.js",
+  "compatibility_date": "2026-09-26",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "vars": {
+    "ENVIRONMENT": "production",
+    "GITHUB_USERNAME": "chetan1930",
+    "REPO_NAME": "DSA-solutions",
+    "SITE_URL": "https://solve.chetanchauhan.fun",
+    "CORS_ORIGINS": "http://localhost:5173,http://localhost:8083,http://localhost:8081,http://localhost:8787,https://solve.chetanchauhan.fun"
+  }
+}

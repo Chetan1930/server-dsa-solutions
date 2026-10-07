@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 
-function getOpenAIClient() {
-  const apiKey = process.env.OPENAI_API_KEY;
+function getOpenAIClient(env) {
+  const apiKey = env.OPENAI_API_KEY;
 
   if (!apiKey) {
     throw new Error("Missing OPENAI_API_KEY (OpenRouter key)");
@@ -11,15 +11,13 @@ function getOpenAIClient() {
     apiKey,
     baseURL: "https://openrouter.ai/api/v1",
     defaultHeaders: {
-      "HTTP-Referer": "https://solve.chetanchauhan.fun",
+      "HTTP-Referer": env.SITE_URL || "https://solve.chetanchauhan.fun",
       "X-Title": "DSA Server",
     },
   });
 }
 
-const openai = getOpenAIClient();
-
-const COMPLEXITY_CHECK_ATTEMPTS = 5;
+const COMPLEXITY_CHECK_ATTEMPTS = 3;
 
 function normalizeComplexityValue(value) {
   return String(value || "")
@@ -41,15 +39,16 @@ function buildConsensusKey(result) {
   });
 }
 
-async function runComplexityAnalysisOnce(code, language) {
+async function runComplexityAnalysisOnce(openai, code, language) {
   const response = await openai.chat.completions.create({
     model: "openai/gpt-4o",
     temperature: 0,
+    max_tokens: 400,
     messages: [
       {
         role: "system",
         content:
-          "You are a strict algorithm analysis expert. Analyze only the given code. The code language will be one of: javascript, python, cpp, java, typescript, go, rust. Return valid JSON only with keys: timeComplexity, spaceComplexity, explanation. Keep explanation brief. Do not guess different inputs or implementations. If helper functions are used, analyze exactly what is shown."
+          "You are a strict algorithm analysis expert. Analyze only the given code. The code language will be one of: javascript, python, cpp, java, typescript, go, rust. Return valid JSON only with keys: timeComplexity, spaceComplexity, explanation. Keep explanation brief. Do not guess different inputs or implementations. If helper functions are used, analyze exactly what is shown.",
       },
       {
         role: "user",
@@ -82,7 +81,8 @@ ${code}
   };
 }
 
-export async function generateSolution(problem, language) {
+export async function generateSolution(env, problem, language) {
+  const openai = getOpenAIClient(env);
   const response = await openai.chat.completions.create({
     model: "meta-llama/llama-3.1-8b-instruct",
     temperature: 0,
@@ -90,7 +90,7 @@ export async function generateSolution(problem, language) {
       {
         role: "system",
         content:
-          "You are a strict DSA expert. Always follow the exact markdown format provided. Do not change headings. Do not assume a different problem. Answer only what is asked."
+          "You are a strict DSA expert. Always follow the exact markdown format provided. Do not change headings. Do not assume a different problem. Answer only what is asked.",
       },
       {
         role: "user",
@@ -124,13 +124,15 @@ ${problem}
       },
     ],
   });
+
   return response.choices[0].message.content;
 }
 
-export async function analyzeComplexity(code, language = "code") {
+export async function analyzeComplexity(env, code, language = "code") {
+  const openai = getOpenAIClient(env);
   const attempts = await Promise.all(
     Array.from({ length: COMPLEXITY_CHECK_ATTEMPTS }, () =>
-      runComplexityAnalysisOnce(code, language)
+      runComplexityAnalysisOnce(openai, code, language)
     )
   );
 

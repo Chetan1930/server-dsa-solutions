@@ -1,8 +1,8 @@
-import express from "express";
+import { Hono } from "hono";
 import { analyzeComplexity, generateSolution } from "../services/aiService.js";
 import { commitFile } from "../services/githubService.js";
 
-const router = express.Router();
+const router = new Hono();
 const MAX_PROBLEM_LENGTH = 30000;
 const MAX_CODE_LENGTH = 50000;
 const ALLOWED_DIFFICULTIES = new Set(["easy", "medium", "hard"]);
@@ -50,90 +50,147 @@ function toGitHubSafeSlug(value) {
     .replace(/^-|-$/g, "");
 }
 
-function respondWithServerError(res, error) {
-  const isProduction = process.env.NODE_ENV === "production";
-  const message = isProduction ? "Internal server error" : error.message;
-  return res.status(500).json({ success: false, message });
+function serverError(c, error) {
+  const isProduction = c.env.ENVIRONMENT === "production";
+  console.error(
+    JSON.stringify({
+      name: error?.name,
+      message: error?.message,
+      status: error?.status,
+      code: error?.code,
+    })
+  );
+
+  if (error?.status === 402) {
+    return c.json(
+      {
+        success: false,
+        message: "Complexity analysis is temporarily unavailable.",
+      },
+      503
+    );
+  }
+
+  return c.json(
+    {
+      success: false,
+      message: isProduction ? "Internal server error" : error.message,
+    },
+    500
+  );
 }
 
-router.post("/", async (req, res) => {
+router.post("/", async (c) => {
   try {
-    const { title, difficulty, problem, language } = req.body;
+    const { title, difficulty, problem, language } = await c.req.json();
     const normalizedLanguage = normalizeLanguage(language);
     const normalizedDifficulty = normalizeDifficulty(difficulty);
     const safeTitle = toGitHubSafeSlug(title);
     const normalizedProblem = typeof problem === "string" ? problem.trim() : "";
 
     if (!safeTitle || !normalizedDifficulty || !normalizedProblem || !normalizedLanguage) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "title, difficulty (easy|medium|hard), problem, and a supported language are required.",
-      });
+      return c.json(
+        {
+          success: false,
+          message:
+            "title, difficulty (easy|medium|hard), problem, and a supported language are required.",
+        },
+        400
+      );
     }
 
     if (normalizedProblem.length > MAX_PROBLEM_LENGTH) {
-      return res.status(413).json({
-        success: false,
-        message: `Problem statement is too large. Max ${MAX_PROBLEM_LENGTH} characters.`,
-      });
+      return c.json(
+        {
+          success: false,
+          message: `Problem statement is too large. Max ${MAX_PROBLEM_LENGTH} characters.`,
+        },
+        413
+      );
     }
 
-    const solution = await generateSolution(normalizedProblem, normalizedLanguage);
-
+    const solution = await generateSolution(
+      c.env,
+      normalizedProblem,
+      normalizedLanguage
+    );
     const filePath = `${normalizedDifficulty}/${safeTitle}.md`;
 
-    await commitFile(
-      filePath,
-      solution,
-      `Add solution for ${title}`
-    );
+    await commitFile(c.env, filePath, solution, `Add solution for ${title}`);
 
-    res.json({
+    return c.json({
       success: true,
       response: solution,
       filePath,
       message: "Solution generated",
     });
   } catch (error) {
-    return respondWithServerError(res, error);
+    if (error instanceof SyntaxError) {
+      throw error;
+    }
+
+    return serverError(c, error);
   }
 });
 
-router.post("/complexity", express.text({ type: "text/plain" }), async (req, res) => {
+router.post("/complexity", async (c) => {
   try {
-    const isPlainText = typeof req.body === "string";
-    const code = isPlainText ? req.body : req.body?.code;
-    const languageInput = isPlainText ? req.query.language : req.body?.language;
+    const contentType = c.req.header("content-type") || "";
+    const isPlainText = contentType.includes("text/plain");
+    let code;
+    let languageInput;
+
+    if (isPlainText) {
+      code = await c.req.text();
+      languageInput = c.req.query("language");
+    } else {
+      const body = await c.req.json();
+      code = body?.code;
+      languageInput = body?.language;
+    }
+
     const normalizedCode = typeof code === "string" ? code.trim() : "";
 
     if (!normalizedCode) {
-      return res.status(400).json({
-        success: false,
-        message: "Code input is required",
-      });
+      return c.json(
+        {
+          success: false,
+          message: "Code input is required",
+        },
+        400
+      );
     }
 
     if (normalizedCode.length > MAX_CODE_LENGTH) {
-      return res.status(413).json({
-        success: false,
-        message: `Code input is too large. Max ${MAX_CODE_LENGTH} characters.`,
-      });
+      return c.json(
+        {
+          success: false,
+          message: `Code input is too large. Max ${MAX_CODE_LENGTH} characters.`,
+        },
+        413
+      );
     }
 
     const normalizedLanguage = normalizeLanguage(languageInput);
 
     if (!normalizedLanguage) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Supported languages are javascript, python, cpp, java, typescript, go, and rust. For text/plain requests, pass language in the query string like ?language=cpp",
-      });
+      return c.json(
+        {
+          success: false,
+          message:
+            "Supported languages are javascript, python, cpp, java, typescript, go, and rust. For text/plain requests, pass language in the query string like ?language=cpp",
+        },
+        400
+      );
     }
 
-    const analysis = await analyzeComplexity(normalizedCode, normalizedLanguage);
+    const analysis = await analyzeComplexity(
+      c.env,
+      normalizedCode,
+      normalizedLanguage
+    );
 
-    res.json({
+    return c.json({
       success: true,
       inputLanguage: normalizedLanguage,
       timeComplexity: analysis.timeComplexity,
@@ -143,7 +200,11 @@ router.post("/complexity", express.text({ type: "text/plain" }), async (req, res
       agreementCount: analysis.agreementCount,
     });
   } catch (error) {
-    return respondWithServerError(res, error);
+    if (error instanceof SyntaxError) {
+      throw error;
+    }
+
+    return serverError(c, error);
   }
 });
 
