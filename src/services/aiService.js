@@ -17,6 +17,19 @@ function getOpenAIClient(env) {
   });
 }
 
+function getFreeAIClient(env) {
+  const apiKey = env.FREEAI_API_KEY;
+
+  if (!apiKey) {
+    throw new Error("Set FREEAI_API_KEY");
+  }
+
+  return new OpenAI({
+    baseURL: "https://www.freeai.com/api/v1",
+    apiKey,
+  });
+}
+
 const COMPLEXITY_CHECK_ATTEMPTS = 3;
 
 function normalizeComplexityValue(value) {
@@ -82,9 +95,9 @@ ${code}
 }
 
 export async function generateSolution(env, problem, language) {
-  const openai = getOpenAIClient(env);
-  const response = await openai.chat.completions.create({
-    model: "meta-llama/llama-3.1-8b-instruct",
+  const freeai = getFreeAIClient(env);
+  const response = await freeai.chat.completions.create({
+    model: "auto/coding:free",
     temperature: 0,
     messages: [
       {
