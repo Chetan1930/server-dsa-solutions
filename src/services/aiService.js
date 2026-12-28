@@ -1,6 +1,10 @@
 import OpenAI from "openai";
 
-function getOpenAIClient(env) {
+const COMPLEXITY_CHECK_ATTEMPTS = 3;
+const OPENROUTER_TIMEOUT_MS = 20000;
+const FREEAI_TIMEOUT_MS = 45000;
+
+function getOpenRouterClient(env) {
   const apiKey = env.OPENAI_API_KEY;
 
   if (!apiKey) {
@@ -10,6 +14,8 @@ function getOpenAIClient(env) {
   return new OpenAI({
     apiKey,
     baseURL: "https://openrouter.ai/api/v1",
+    timeout: OPENROUTER_TIMEOUT_MS,
+    maxRetries: 0,
     defaultHeaders: {
       "HTTP-Referer": env.SITE_URL || "https://solve.chetan71.com",
       "X-Title": "DSA Server",
@@ -27,10 +33,103 @@ function getFreeAIClient(env) {
   return new OpenAI({
     baseURL: "https://www.freeai.com/api/v1",
     apiKey,
+    timeout: FREEAI_TIMEOUT_MS,
+    maxRetries: 0,
   });
 }
 
-const COMPLEXITY_CHECK_ATTEMPTS = 3;
+function getProviders(env) {
+  const providers = [];
+
+  try {
+    providers.push({
+      name: "openrouter",
+      client: getOpenRouterClient(env),
+      solveModel: "meta-llama/llama-3.1-8b-instruct",
+      complexityModel: "openai/gpt-4o",
+    });
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        provider: "openrouter",
+        message: error?.message,
+      })
+    );
+  }
+
+  try {
+    providers.push({
+      name: "freeai",
+      client: getFreeAIClient(env),
+      solveModel: "auto/coding:free",
+      complexityModel: "auto/coding:free",
+    });
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        provider: "freeai",
+        message: error?.message,
+      })
+    );
+  }
+
+  if (providers.length === 0) {
+    throw new Error("No AI provider keys are configured");
+  }
+
+  return providers;
+}
+
+function getMessageContent(response) {
+  const content = response?.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || !content.trim()) {
+    throw new Error("AI provider returned an empty response");
+  }
+  return content;
+}
+
+async function createCompletion(provider, payload) {
+  try {
+    const response = await provider.client.chat.completions.create({
+      model: payload.model,
+      temperature: payload.temperature,
+      max_tokens: payload.max_tokens,
+      messages: payload.messages,
+      response_format: payload.response_format,
+    });
+
+    return getMessageContent(response);
+  } catch (error) {
+    const wrapped = new Error(
+      `${provider.name} request failed: ${error?.message || "Unknown AI error"}`
+    );
+    wrapped.status = error?.status;
+    wrapped.code = error?.code;
+    throw wrapped;
+  }
+}
+
+async function withProviderFallback(env, runForProvider) {
+  const providers = getProviders(env);
+  const errors = [];
+
+  for (const provider of providers) {
+    try {
+      return await runForProvider(provider);
+    } catch (error) {
+      errors.push(`${provider.name}: ${error?.message || "Unknown error"}`);
+      console.error(
+        JSON.stringify({
+          provider: provider.name,
+          message: error?.message,
+          status: error?.status,
+        })
+      );
+    }
+  }
+
+  throw new Error(`All AI providers failed. ${errors.join(" | ")}`);
+}
 
 function normalizeComplexityValue(value) {
   return String(value || "")
@@ -52,11 +151,12 @@ function buildConsensusKey(result) {
   });
 }
 
-async function runComplexityAnalysisOnce(openai, code, language) {
-  const response = await openai.chat.completions.create({
-    model: "openai/gpt-4o",
+async function runComplexityAnalysisOnce(provider, code, language) {
+  const content = await createCompletion(provider, {
+    model: provider.complexityModel,
     temperature: 0,
     max_tokens: 400,
+    response_format: { type: "json_object" },
     messages: [
       {
         role: "system",
@@ -82,10 +182,14 @@ ${code}
 `,
       },
     ],
-    response_format: { type: "json_object" },
   });
 
-  const parsed = JSON.parse(response.choices[0].message.content);
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error(`${provider.name} returned invalid complexity JSON`);
+  }
 
   return {
     timeComplexity: normalizeComplexityValue(parsed.timeComplexity),
@@ -94,61 +198,7 @@ ${code}
   };
 }
 
-export async function generateSolution(env, problem, language) {
-  const freeai = getFreeAIClient(env);
-  const response = await freeai.chat.completions.create({
-    model: "auto/coding:free",
-    temperature: 0,
-    messages: [
-      {
-        role: "system",
-        content:
-          "You are a strict DSA expert. Always follow the exact markdown format provided. Do not change headings. Do not assume a different problem. Answer only what is asked.",
-      },
-      {
-        role: "user",
-        content: `
-Solve this problem in ${language}.
-
-IMPORTANT:
-- Do not rename the problem.
-- Do not assume a different problem.
-- Follow the exact markdown format below.
-
-Format:
-
-## Approach
-<clear explanation>
-
-## Code
-\`\`\`${language.toLowerCase()}
-<complete code>
-\`\`\`
-
-## Time Complexity
-<big O>
-
-## Space Complexity
-<big O>
-
-Problem:
-${problem}
-`,
-      },
-    ],
-  });
-
-  return response.choices[0].message.content;
-}
-
-export async function analyzeComplexity(env, code, language = "code") {
-  const openai = getOpenAIClient(env);
-  const attempts = await Promise.all(
-    Array.from({ length: COMPLEXITY_CHECK_ATTEMPTS }, () =>
-      runComplexityAnalysisOnce(openai, code, language)
-    )
-  );
-
+function pickConsensus(attempts) {
   const groupedResults = new Map();
 
   for (const attempt of attempts) {
@@ -176,10 +226,93 @@ export async function analyzeComplexity(env, code, language = "code") {
     return left.result.explanation.length - right.result.explanation.length;
   })[0];
 
+  if (!consensus) {
+    throw new Error("Complexity analysis produced no usable result");
+  }
+
   return {
     ...consensus.result,
     explanation: consensus.explanations[0],
-    verificationChecks: COMPLEXITY_CHECK_ATTEMPTS,
+    verificationChecks: attempts.length,
     agreementCount: consensus.count,
   };
+}
+
+async function runComplexityWithProvider(provider, code, language) {
+  const settled = await Promise.allSettled(
+    Array.from({ length: COMPLEXITY_CHECK_ATTEMPTS }, () =>
+      runComplexityAnalysisOnce(provider, code, language)
+    )
+  );
+
+  const attempts = settled
+    .filter((result) => result.status === "fulfilled")
+    .map((result) => result.value);
+
+  if (attempts.length === 0) {
+    const firstError = settled.find((result) => result.status === "rejected");
+    throw firstError?.reason || new Error(`${provider.name} complexity checks failed`);
+  }
+
+  return pickConsensus(attempts);
+}
+
+export async function generateSolution(env, problem, language) {
+  try {
+    return await withProviderFallback(env, (provider) =>
+      createCompletion(provider, {
+        model: provider.solveModel,
+        temperature: 0,
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are a strict DSA expert. Always follow the exact markdown format provided. Do not change headings. Do not assume a different problem. Answer only what is asked.",
+          },
+          {
+            role: "user",
+            content: `
+Solve this problem in ${language}.
+
+IMPORTANT:
+- Do not rename the problem.
+- Do not assume a different problem.
+- Follow the exact markdown format below.
+
+Format:
+
+## Approach
+<clear explanation>
+
+## Code
+\`\`\`${language.toLowerCase()}
+<complete code>
+\`\`\`
+
+## Time Complexity
+<big O>
+
+## Space Complexity
+<big O>
+
+Problem:
+${problem}
+`,
+          },
+        ],
+      })
+    );
+  } catch (error) {
+    throw new Error(error?.message || "Failed to generate solution");
+  }
+}
+
+export async function analyzeComplexity(env, code, language = "code") {
+  try {
+    return await withProviderFallback(env, (provider) =>
+      runComplexityWithProvider(provider, code, language)
+    );
+  } catch (error) {
+    throw new Error(error?.message || "Failed to analyze complexity");
+  }
 }

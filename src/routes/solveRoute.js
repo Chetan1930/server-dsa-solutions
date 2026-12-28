@@ -50,8 +50,19 @@ function toGitHubSafeSlug(value) {
     .replace(/^-|-$/g, "");
 }
 
-function serverError(c, error) {
-  const isProduction = c.env.ENVIRONMENT === "production";
+function getErrorMessage(error, fallback) {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+
+  if (typeof error === "string" && error.trim()) {
+    return error;
+  }
+
+  return fallback;
+}
+
+function serverError(c, error, fallback = "Request failed") {
   console.error(
     JSON.stringify({
       name: error?.name,
@@ -74,7 +85,7 @@ function serverError(c, error) {
   return c.json(
     {
       success: false,
-      message: isProduction ? "Internal server error" : error.message,
+      message: getErrorMessage(error, fallback),
     },
     500
   );
@@ -109,14 +120,34 @@ router.post("/", async (c) => {
       );
     }
 
-    const solution = await generateSolution(
-      c.env,
-      normalizedProblem,
-      normalizedLanguage
-    );
+    let solution;
+    try {
+      solution = await generateSolution(
+        c.env,
+        normalizedProblem,
+        normalizedLanguage
+      );
+    } catch (error) {
+      return serverError(c, error, "Failed to generate solution");
+    }
+
+    if (!solution || typeof solution !== "string" || !solution.trim()) {
+      return c.json(
+        {
+          success: false,
+          message: "AI provider returned an empty solution",
+        },
+        502
+      );
+    }
+
     const filePath = `${normalizedDifficulty}/${safeTitle}.md`;
 
-    await commitFile(c.env, filePath, solution, `Add solution for ${title}`);
+    try {
+      await commitFile(c.env, filePath, solution, `Add solution for ${title}`);
+    } catch (error) {
+      return serverError(c, error, "Failed to save solution to GitHub");
+    }
 
     return c.json({
       success: true,
@@ -129,7 +160,7 @@ router.post("/", async (c) => {
       throw error;
     }
 
-    return serverError(c, error);
+    return serverError(c, error, "Failed to solve problem");
   }
 });
 
@@ -184,11 +215,26 @@ router.post("/complexity", async (c) => {
       );
     }
 
-    const analysis = await analyzeComplexity(
-      c.env,
-      normalizedCode,
-      normalizedLanguage
-    );
+    let analysis;
+    try {
+      analysis = await analyzeComplexity(
+        c.env,
+        normalizedCode,
+        normalizedLanguage
+      );
+    } catch (error) {
+      return serverError(c, error, "Failed to analyze complexity");
+    }
+
+    if (!analysis?.timeComplexity || !analysis?.spaceComplexity) {
+      return c.json(
+        {
+          success: false,
+          message: "Complexity analysis returned an incomplete result",
+        },
+        502
+      );
+    }
 
     return c.json({
       success: true,
@@ -204,7 +250,7 @@ router.post("/complexity", async (c) => {
       throw error;
     }
 
-    return serverError(c, error);
+    return serverError(c, error, "Failed to analyze complexity");
   }
 });
 

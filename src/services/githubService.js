@@ -75,52 +75,56 @@ async function requestWithRetry(requestFn, retries = 2) {
 }
 
 export async function commitFile(env, path, content, message) {
-  const githubToken = requireEnv(env, "GITHUB_TOKEN");
-  const githubUsername = requireEnv(env, "GITHUB_USERNAME");
-  const repoName = requireEnv(env, "REPO_NAME");
-  const url = `https://api.github.com/repos/${githubUsername}/${repoName}/contents/${path}`;
-  const headers = {
-    Authorization: `Bearer ${githubToken}`,
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-    "Content-Type": "application/json",
-    "User-Agent": "dsa-solutions-server",
-  };
-  const payload = {
-    message,
-    content: toBase64(content),
-  };
-
   try {
-    const existing = await requestWithRetry(() =>
-      githubRequest(url, { headers })
-    );
-
-    await requestWithRetry(() =>
-      githubRequest(url, {
-        method: "PUT",
-        headers,
-        body: {
-          ...payload,
-          sha: existing.sha,
-        },
-      })
-    );
-  } catch (error) {
-    if (error?.status !== 404) {
-      throw formatGitHubError("GitHub pre-check failed", error);
-    }
+    const githubToken = requireEnv(env, "GITHUB_TOKEN");
+    const githubUsername = requireEnv(env, "GITHUB_USERNAME");
+    const repoName = requireEnv(env, "REPO_NAME");
+    const url = `https://api.github.com/repos/${githubUsername}/${repoName}/contents/${path}`;
+    const headers = {
+      Authorization: `Bearer ${githubToken}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Content-Type": "application/json",
+      "User-Agent": "dsa-solutions-server",
+    };
+    const payload = {
+      message,
+      content: toBase64(content),
+    };
 
     try {
+      const existing = await requestWithRetry(() =>
+        githubRequest(url, { headers })
+      );
+
       await requestWithRetry(() =>
         githubRequest(url, {
           method: "PUT",
           headers,
-          body: payload,
+          body: {
+            ...payload,
+            sha: existing.sha,
+          },
         })
       );
-    } catch (createError) {
-      throw formatGitHubError("GitHub create failed", createError);
+    } catch (error) {
+      if (error?.status !== 404) {
+        throw formatGitHubError("GitHub pre-check failed", error);
+      }
+
+      try {
+        await requestWithRetry(() =>
+          githubRequest(url, {
+            method: "PUT",
+            headers,
+            body: payload,
+          })
+        );
+      } catch (createError) {
+        throw formatGitHubError("GitHub create failed", createError);
+      }
     }
+  } catch (error) {
+    throw new Error(error?.message || "Failed to commit solution to GitHub");
   }
 }
