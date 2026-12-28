@@ -11,7 +11,7 @@ function getOpenAIClient(env) {
     apiKey,
     baseURL: "https://openrouter.ai/api/v1",
     defaultHeaders: {
-      "HTTP-Referer": env.SITE_URL || "https://solve.chetanchauhan.fun",
+      "HTTP-Referer": env.SITE_URL || "https://solve.chetan71.com",
       "X-Title": "DSA Server",
     },
   });

@@ -12,7 +12,7 @@
     "ENVIRONMENT": "production",
     "GITHUB_USERNAME": "chetan1930",
     "REPO_NAME": "DSA-solutions",
-    "SITE_URL": "https://solve.chetanchauhan.fun",
-    "CORS_ORIGINS": "http://localhost:5173,http://localhost:8083,http://localhost:8081,http://localhost:8787,https://solve.chetanchauhan.fun"
+    "SITE_URL": "https://solve.chetan71.com",
+    "CORS_ORIGINS": "http://localhost:5173,http://localhost:8083,http://localhost:8081,http://localhost:8787,https://solve.chetan71.com"
   }
 }

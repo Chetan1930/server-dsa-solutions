@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import solveRoute from "./routes/solveRoute.js";
 
 const DEFAULT_CORS_ORIGINS =
-  "http://localhost:5173,http://localhost:8083,http://localhost:8081,http://localhost:8787,https://solve.chetanchauhan.fun";
+  "http://localhost:5173,http://localhost:8083,http://localhost:8081,http://localhost:8787,https://solve.chetan71.com";
 
 const app = new Hono();
 
